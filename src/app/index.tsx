@@ -45,7 +45,7 @@ export default function ReportesScreen() {
         try {
           const [lista, perfil] = await Promise.all([
             listarReportes(db),
-            obtenerPerfil(),
+            obtenerPerfil(db),
           ]);
           if (activa) {
             setReportes(lista);

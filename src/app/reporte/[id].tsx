@@ -33,7 +33,7 @@ export default function ReporteDetalleScreen() {
 
         try {
           const resultado = await db.getFirstAsync<Reporte>(
-            "SELECT id, titulo, categoria, barrio, resuelto, creado_en FROM reportes WHERE id = ?",
+            "SELECT id, titulo, categoria, barrio, perfil_id, resuelto, creado_en FROM reportes WHERE id = ?",
             id,
           );
           if (activa) {

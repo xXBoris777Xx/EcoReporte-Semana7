@@ -2,7 +2,8 @@
 
 EcoReporte permite registrar incidencias ambientales de una comunidad y
 consultarlas desde el mismo teléfono, incluso después de cerrar y volver a
-abrir la aplicación. Esta entrega implementa el filtro por categoría como reto
+abrir la aplicación. Los reportes y el perfil se guardan en tablas separadas de
+la base local SQLite. Esta entrega implementa el filtro por categoría como reto
 principal; también incluye una pantalla de detalle como funcionalidad adicional.
 
 ## Ejecutar y comprobar en Expo Go
@@ -46,14 +47,13 @@ describe SQLite como una base persistente integrada en la aplicación (Expo,
 s. f.-b). El acceso y las operaciones de reportes están separados de las
 pantallas en `src/db/`.
 
-El perfil guarda nombre, barrio y correo opcional. Se almacena como un objeto
-JSON bajo una clave de AsyncStorage. Elegí AsyncStorage para estos pocos datos
-simples de perfil, mientras SQLite se ocupa de la lista estructurada de
-reportes. AsyncStorage ofrece almacenamiento asíncrono de pares clave-valor
-(React Native Async Storage, s. f.). Ambas opciones son locales: no envían los
-datos a un servidor, no sincronizan entre teléfonos y no se consultan desde
-pgAdmin. Tampoco son almacenamiento cifrado; por eso la app no debe guardar
-contraseñas ni información sensible allí.
+El perfil guarda nombre, barrio y correo opcional en una tabla `perfiles`, con
+un registro local. Los reportes están en una tabla `reportes` separada. Ambas
+tablas viven en el archivo SQLite local `ecoreporte.db`: no envían los datos a un
+servidor, no sincronizan entre teléfonos y no se consultan desde pgAdmin. La
+base no está cifrada; por eso la app no debe guardar contraseñas ni información
+sensible allí. La migración de esquema importa el perfil que versiones
+anteriores guardaban en AsyncStorage y lo traslada a SQLite una sola vez.
 
 ### Fragmento de guardado y explicación
 
@@ -61,7 +61,9 @@ Este es el guardado de un reporte en `src/db/reportes.ts`:
 
 ```ts
 await db.runAsync(
-  "INSERT INTO reportes (titulo, categoria, barrio, resuelto, creado_en) VALUES (?, ?, ?, 0, ?)",
+  `INSERT INTO reportes
+    (titulo, categoria, barrio, resuelto, creado_en, perfil_id)
+   VALUES (?, ?, ?, 0, ?, (SELECT id FROM perfiles WHERE id = 1))`,
   datos.titulo.trim(),
   datos.categoria,
   datos.barrio.trim(),
@@ -73,17 +75,17 @@ await db.runAsync(
    comparte la aplicación.
 2. La sentencia `INSERT` enumera las columnas y usa `?` como marcadores para
    los valores recibidos; no concatena el texto escrito por la persona en SQL.
-3. Los argumentos siguientes se enlazan, en orden, a esos marcadores: título
-   sin espacios sobrantes, categoría, barrio y fecha/hora actual.
-4. `resuelto` comienza en `0` (pendiente). El orden de los argumentos coincide
-   con el orden de los marcadores.
+3. Los argumentos siguientes se enlazan, en orden, a los marcadores: título sin
+   espacios sobrantes, categoría, barrio y fecha/hora actual.
+4. `resuelto` comienza en `0` (pendiente). `perfil_id` se obtiene de la fila
+   local de la tabla `perfiles`, relacionando el reporte con el perfil guardado.
 
 Usar parámetros evita que el contenido del título se interprete como parte de
-la consulta SQL. La capa de datos también implementa `SELECT`, `UPDATE` y
-`DELETE` con parámetros. La migración de `src/db/database.ts` crea la tabla al
-primer inicio y registra la versión del esquema. El perfil se guarda aparte
-con `AsyncStorage.setItem` y `JSON.stringify`, ya que no necesita consultas
-relacionales.
+la consulta SQL. SQLite permite enlazar valores a los marcadores de parámetros
+en sentencias preparadas (SQLite, s. f.). La capa de datos también implementa
+`SELECT`, `UPDATE` y `DELETE` con parámetros. La migración de
+`src/db/database.ts` crea ambas tablas, registra la versión del esquema e
+importa el perfil heredado de AsyncStorage si existía.
 
 ### Utilidad para una aplicación real en Cuenca
 
@@ -125,9 +127,10 @@ trabajo exclusivamente propio sin declarar este apoyo.
 | Prompt del usuario | Qué respondió o produjo la IA | Qué se verificó o cambió |
 | --- | --- | --- |
 | Compartió las instrucciones iniciales y pidió ayuda con la práctica. | Revisó el proyecto y creó la persistencia SQLite, el perfil local, las pestañas de reportes/perfil y el CRUD. | Se ejecutaron TypeScript, lint, Expo Doctor y exportación Android; falta comprobarlo en Expo Go. |
-| Preguntó dónde ver los datos y si podía usar pgAdmin. | Aclaró que el perfil y los reportes se ven en sus pestañas y se guardan en el teléfono; pgAdmin requeriría PostgreSQL y un backend. | Se mantuvo SQLite y AsyncStorage porque corresponden a la práctica local. |
+| Preguntó dónde ver los datos y si podía usar pgAdmin. | Aclaró que el perfil y los reportes se ven en sus pestañas y que pgAdmin administra PostgreSQL, no la base SQLite del teléfono. | Se mantuvo SQLite para la persistencia local. |
 | Compartió la rúbrica completa y preguntó si el trabajo coincidía. | Comparó el código con las partes A, B y C e identificó que faltaban el informe completo y evidencias reales. | Se amplió este README con explicación, fuentes citadas, declaración de IA y trazabilidad. |
 | Pidió “haz todas las partes”. | Se completaron las secciones documentales posibles y se preparó una lista concreta de evidencias. | Las capturas físicas, la demostración en clase y el push dependen del teléfono y del enlace remoto del repositorio. |
+| Confirmó que la docente pidió usar SQLite. | Se explicó que reportes ya estaban en SQLite y que el perfil estaba en AsyncStorage. | Se migró el perfil a una tabla SQLite separada y se añadió una migración para conservar los perfiles guardados anteriormente. |
 
 ## Estructura principal
 
@@ -136,7 +139,7 @@ trabajo exclusivamente propio sin declarar este apoyo.
 - `src/app/perfil.tsx`: edición y borrado del perfil.
 - `src/db/database.ts`: creación y migración de SQLite.
 - `src/db/reportes.ts`: validaciones y operaciones CRUD parametrizadas.
-- `src/storage/perfil.ts`: persistencia local del perfil.
+- `src/storage/perfil.ts`: validación y operaciones del perfil en SQLite.
 
 ## Referencias (APA 7.ª edición)
 
@@ -149,6 +152,9 @@ https://docs.expo.dev/versions/v58.0.0/sdk/sqlite.md
 React Native Async Storage. (s. f.). *React Native Async Storage* [Repositorio
 de código]. GitHub.
 https://github.com/react-native-async-storage/async-storage
+
+SQLite. (s. f.). *Binding values to prepared statements*. SQLite.
+https://www.sqlite.org/c3ref/bind_blob.html
 
 ## Verificación técnica
 

@@ -15,6 +15,7 @@ export type Reporte = {
   titulo: string;
   categoria: Categoria;
   barrio: string;
+  perfil_id: number | null;
   resuelto: number;
   creado_en: string;
 };
@@ -34,7 +35,7 @@ export function validarReporte(
 
 export async function listarReportes(db: SQLiteDatabase): Promise<Reporte[]> {
   return db.getAllAsync<Reporte>(
-    "SELECT id, titulo, categoria, barrio, resuelto, creado_en FROM reportes ORDER BY id DESC",
+    "SELECT id, titulo, categoria, barrio, perfil_id, resuelto, creado_en FROM reportes ORDER BY id DESC",
   );
 }
 
@@ -43,7 +44,9 @@ export async function crearReporte(
   datos: Pick<Reporte, "titulo" | "categoria" | "barrio">,
 ): Promise<void> {
   await db.runAsync(
-    "INSERT INTO reportes (titulo, categoria, barrio, resuelto, creado_en) VALUES (?, ?, ?, 0, ?)",
+    `INSERT INTO reportes
+      (titulo, categoria, barrio, resuelto, creado_en, perfil_id)
+     VALUES (?, ?, ?, 0, ?, (SELECT id FROM perfiles WHERE id = 1))`,
     datos.titulo.trim(),
     datos.categoria,
     datos.barrio.trim(),

@@ -1,6 +1,6 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { SQLiteDatabase } from "expo-sqlite";
 
-const CLAVE_PERFIL = "@ecoreporte/perfil";
+export const CLAVE_PERFIL_LEGADO = "@ecoreporte/perfil";
 
 export type Perfil = {
   nombre: string;
@@ -23,23 +23,7 @@ export function validarPerfil(perfil: Perfil): string | null {
   return null;
 }
 
-export async function guardarPerfil(perfil: Perfil): Promise<void> {
-  await AsyncStorage.setItem(
-    CLAVE_PERFIL,
-    JSON.stringify({
-      nombre: perfil.nombre.trim(),
-      barrio: perfil.barrio.trim(),
-      correo: perfil.correo.trim(),
-    }),
-  );
-}
-
-export async function obtenerPerfil(): Promise<Perfil> {
-  const texto = await AsyncStorage.getItem(CLAVE_PERFIL);
-  if (texto === null) {
-    return PERFIL_VACIO;
-  }
-
+export function parsearPerfilGuardado(texto: string): Perfil {
   let perfil: unknown;
   try {
     perfil = JSON.parse(texto);
@@ -67,6 +51,30 @@ export async function obtenerPerfil(): Promise<Perfil> {
   };
 }
 
-export async function borrarPerfil(): Promise<void> {
-  await AsyncStorage.removeItem(CLAVE_PERFIL);
+export async function guardarPerfil(
+  db: SQLiteDatabase,
+  perfil: Perfil,
+): Promise<void> {
+  await db.runAsync(
+    `INSERT INTO perfiles (id, nombre, barrio, correo)
+     VALUES (1, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       nombre = excluded.nombre,
+       barrio = excluded.barrio,
+       correo = excluded.correo`,
+    perfil.nombre.trim(),
+    perfil.barrio.trim(),
+    perfil.correo.trim(),
+  );
+}
+
+export async function obtenerPerfil(db: SQLiteDatabase): Promise<Perfil> {
+  const perfil = await db.getFirstAsync<Perfil>(
+    "SELECT nombre, barrio, correo FROM perfiles WHERE id = 1",
+  );
+  return perfil ?? PERFIL_VACIO;
+}
+
+export async function borrarPerfil(db: SQLiteDatabase): Promise<void> {
+  await db.runAsync("DELETE FROM perfiles WHERE id = 1");
 }

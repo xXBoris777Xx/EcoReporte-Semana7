@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
 import { Colores } from "@/constants/colores";
 import {
   borrarPerfil,
@@ -22,6 +23,7 @@ import {
 } from "@/storage/perfil";
 
 export default function PerfilScreen() {
+  const db = useSQLiteContext();
   const [perfil, setPerfil] = useState<Perfil>(PERFIL_VACIO);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export default function PerfilScreen() {
 
       const cargar = async () => {
         try {
-          const datos = await obtenerPerfil();
+          const datos = await obtenerPerfil(db);
           if (activa) {
             setPerfil(datos);
             setError(null);
@@ -58,7 +60,7 @@ export default function PerfilScreen() {
       return () => {
         activa = false;
       };
-    }, []),
+    }, [db]),
   );
 
   const cambiarCampo = (campo: keyof Perfil, valor: string) => {
@@ -76,7 +78,7 @@ export default function PerfilScreen() {
 
     setError(null);
     try {
-      await guardarPerfil(perfil);
+      await guardarPerfil(db, perfil);
       setPerfil({
         nombre: perfil.nombre.trim(),
         barrio: perfil.barrio.trim(),
@@ -93,7 +95,7 @@ export default function PerfilScreen() {
   const eliminarPerfil = async () => {
     setError(null);
     try {
-      await borrarPerfil();
+      await borrarPerfil(db);
       setPerfil(PERFIL_VACIO);
       setMensaje("Se eliminó el perfil guardado.");
       setConfirmarBorrado(false);
