@@ -1,98 +1,398 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
+import { ReporteItem } from "@/components/ReporteItem";
+import { Colores } from "@/constants/colores";
+import {
+  borrarReporte,
+  cambiarEstadoReporte,
+  CATEGORIAS,
+  crearReporte,
+  listarReportes,
+  type Categoria,
+  type Reporte,
+  validarReporte,
+} from "@/db/reportes";
+import { obtenerPerfil } from "@/storage/perfil";
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+type FiltroCategoria = Categoria | "todas";
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+export default function ReportesScreen() {
+  const db = useSQLiteContext();
+  const [reportes, setReportes] = useState<Reporte[]>([]);
+  const [titulo, setTitulo] = useState("");
+  const [categoria, setCategoria] = useState<Categoria | null>(null);
+  const [filtro, setFiltro] = useState<FiltroCategoria>("todas");
+  const [barrio, setBarrio] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
+
+  useFocusEffect(
+    useCallback(() => {
+      let activa = true;
+
+      const cargar = async () => {
+        try {
+          const [lista, perfil] = await Promise.all([
+            listarReportes(db),
+            obtenerPerfil(),
+          ]);
+          if (activa) {
+            setReportes(lista);
+            setBarrio(perfil.barrio);
+            setError(null);
+          }
+        } catch (causa) {
+          if (activa) {
+            setError(
+              causa instanceof Error
+                ? causa.message
+                : "No se pudieron cargar los reportes.",
+            );
+          }
+        } finally {
+          if (activa) {
+            setCargando(false);
+          }
+        }
+      };
+
+      void cargar();
+      return () => {
+        activa = false;
+      };
+    }, [db]),
+  );
+
+  const reportesVisibles = useMemo(
+    () =>
+      filtro === "todas"
+        ? reportes
+        : reportes.filter((reporte) => reporte.categoria === filtro),
+    [filtro, reportes],
+  );
+  const pendientes = reportes.filter((reporte) => reporte.resuelto === 0).length;
+
+  const actualizarLista = async () => {
+    setReportes(await listarReportes(db));
+  };
+
+  const guardarReporte = async () => {
+    const problema = validarReporte(titulo, categoria);
+    if (problema) {
+      setError(problema);
+      return;
+    }
+
+    setError(null);
+    try {
+      await crearReporte(db, {
+        titulo,
+        categoria: categoria!,
+        barrio,
+      });
+      setTitulo("");
+      setCategoria(null);
+      await actualizarLista();
+    } catch (causa) {
+      setError(
+        causa instanceof Error ? causa.message : "No se pudo guardar el reporte.",
+      );
+    }
+  };
+
+  const alternarEstado = async (reporte: Reporte) => {
+    setError(null);
+    try {
+      await cambiarEstadoReporte(db, reporte.id, reporte.resuelto !== 1);
+      await actualizarLista();
+    } catch (causa) {
+      setError(
+        causa instanceof Error
+          ? causa.message
+          : "No se pudo actualizar el reporte.",
+      );
+    }
+  };
+
+  const eliminar = async (reporte: Reporte) => {
+    setError(null);
+    try {
+      await borrarReporte(db, reporte.id);
+      await actualizarLista();
+    } catch (causa) {
+      setError(
+        causa instanceof Error
+          ? causa.message
+          : "No se pudo eliminar el reporte.",
+      );
+    }
+  };
+
+  const encabezado = (
+    <View>
+      <Text style={styles.tituloPantalla}>Reportes ambientales</Text>
+      <Text style={styles.subtitulo}>
+        Ayuda a mantener tu comunidad limpia y saludable.
+      </Text>
+
+      <View style={styles.resumen}>
+        <Text style={styles.resumenTexto}>
+          {reportes.length} {reportes.length === 1 ? "reporte" : "reportes"}
+        </Text>
+        <Text style={styles.resumenPendientes}>
+          {pendientes} {pendientes === 1 ? "pendiente" : "pendientes"}
+        </Text>
+      </View>
+
+      <View style={styles.formulario}>
+        <Text style={styles.tituloSeccion}>Crear un reporte</Text>
+        <TextInput
+          accessibilityLabel="Título del reporte"
+          onChangeText={setTitulo}
+          placeholder="Ej. Basura acumulada en el parque"
+          placeholderTextColor={Colores.textoSuave}
+          style={styles.input}
+          value={titulo}
+          maxLength={120}
+          returnKeyType="done"
+        />
+        <Text style={styles.etiqueta}>Categoría</Text>
+        <View style={styles.chips}>
+          {CATEGORIAS.map((opcion) => {
+            const seleccionada = categoria === opcion.valor;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: seleccionada }}
+                key={opcion.valor}
+                onPress={() => setCategoria(opcion.valor)}
+                style={[
+                  styles.chip,
+                  seleccionada && styles.chipSeleccionado,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.textoChip,
+                    seleccionada && styles.textoChipSeleccionado,
+                  ]}
+                >
+                  {opcion.icono} {opcion.etiqueta}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {barrio ? (
+          <Text style={styles.textoBarrio}>Se guardará para el barrio: {barrio}</Text>
+        ) : (
+          <Text style={styles.textoBarrio}>
+            Guarda tu barrio en la pestaña Perfil para agregarlo automáticamente.
+          </Text>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void guardarReporte()}
+          style={({ pressed }) => [
+            styles.botonCrear,
+            pressed && styles.presionado,
+          ]}
+        >
+          <Text style={styles.textoBotonCrear}>Guardar reporte</Text>
+        </Pressable>
+      </View>
+
+      <Text style={styles.tituloLista}>Reportes recientes</Text>
+      <View style={styles.filtros}>
+        <FiltroChip
+          etiqueta="Todos"
+          seleccionado={filtro === "todas"}
+          onPress={() => setFiltro("todas")}
+        />
+        {CATEGORIAS.map((opcion) => (
+          <FiltroChip
+            etiqueta={opcion.etiqueta}
+            key={opcion.valor}
+            seleccionado={filtro === opcion.valor}
+            onPress={() => setFiltro(opcion.valor)}
+          />
+        ))}
+      </View>
+      {error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      )}
+    </View>
+  );
+
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+    <SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
+      {cargando ? (
+        <View style={styles.cargando}>
+          <ActivityIndicator color={Colores.primario} size="large" />
+          <Text style={styles.textoCargando}>Cargando reportes…</Text>
+        </View>
+      ) : (
+        <FlatList
+          contentContainerStyle={styles.lista}
+          data={reportesVisibles}
+          keyExtractor={(reporte) => String(reporte.id)}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <Text style={styles.vacio}>
+              {reportes.length === 0
+                ? "Todavía no hay reportes. ¡Crea el primero!"
+                : "No hay reportes en esta categoría."}
+            </Text>
+          }
+          ListHeaderComponent={encabezado}
+          renderItem={({ item }) => (
+            <ReporteItem
+              onCambiarEstado={alternarEstado}
+              onEliminar={eliminar}
+              reporte={item}
+            />
+          )}
+        />
+      )}
+    </SafeAreaView>
   );
 }
 
-export default function HomeScreen() {
+function FiltroChip({
+  etiqueta,
+  seleccionado,
+  onPress,
+}: {
+  etiqueta: string;
+  seleccionado: boolean;
+  onPress: () => void;
+}) {
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: seleccionado }}
+      onPress={onPress}
+      style={[styles.filtro, seleccionado && styles.filtroSeleccionado]}
+    >
+      <Text
+        style={[
+          styles.textoFiltro,
+          seleccionado && styles.textoFiltroSeleccionado,
+        ]}
+      >
+        {etiqueta}
+      </Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
+  safeArea: { backgroundColor: Colores.fondo, flex: 1 },
+  lista: { padding: 18, paddingBottom: 30 },
+  tituloPantalla: { color: Colores.primario, fontSize: 26, fontWeight: "800" },
+  subtitulo: { color: Colores.textoSuave, fontSize: 14, marginTop: 5 },
+  resumen: {
+    alignItems: "center",
+    backgroundColor: "#E8F9FB",
+    borderRadius: 12,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+  resumenTexto: { color: Colores.primario, fontWeight: "700" },
+  resumenPendientes: { color: Colores.textoSuave, fontSize: 13 },
+  formulario: {
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.borde,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 18,
+    padding: 16,
   },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+  tituloSeccion: { color: Colores.texto, fontSize: 18, fontWeight: "700" },
+  input: {
+    backgroundColor: Colores.fondo,
+    borderColor: Colores.borde,
+    borderRadius: 10,
+    borderWidth: 1,
+    color: Colores.texto,
+    fontSize: 15,
+    marginTop: 14,
+    minHeight: 48,
+    paddingHorizontal: 12,
   },
-  title: {
-    textAlign: 'center',
+  etiqueta: { color: Colores.texto, fontSize: 14, fontWeight: "600", marginTop: 14 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 9 },
+  chip: {
+    backgroundColor: Colores.fondo,
+    borderColor: Colores.borde,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
-  code: {
-    textTransform: 'uppercase',
+  chipSeleccionado: { backgroundColor: Colores.primario, borderColor: Colores.primario },
+  textoChip: { color: Colores.texto, fontSize: 13 },
+  textoChipSeleccionado: { color: Colores.blanco, fontWeight: "700" },
+  textoBarrio: { color: Colores.textoSuave, fontSize: 12, marginTop: 12 },
+  botonCrear: {
+    alignItems: "center",
+    backgroundColor: Colores.acento,
+    borderRadius: 10,
+    justifyContent: "center",
+    marginTop: 14,
+    minHeight: 48,
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  textoBotonCrear: { color: Colores.primario, fontSize: 15, fontWeight: "800" },
+  presionado: { opacity: 0.75 },
+  tituloLista: {
+    color: Colores.primario,
+    fontSize: 20,
+    fontWeight: "800",
+    marginBottom: 12,
+    marginTop: 24,
   },
+  filtros: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 },
+  filtro: {
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.borde,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  filtroSeleccionado: { backgroundColor: "#E8F9FB", borderColor: Colores.acento },
+  textoFiltro: { color: Colores.textoSuave, fontSize: 12, fontWeight: "600" },
+  textoFiltroSeleccionado: { color: Colores.primario },
+  error: {
+    backgroundColor: "#FDECEC",
+    borderRadius: 9,
+    color: Colores.error,
+    fontSize: 14,
+    marginBottom: 12,
+    padding: 12,
+  },
+  vacio: {
+    color: Colores.textoSuave,
+    paddingHorizontal: 8,
+    paddingVertical: 22,
+    textAlign: "center",
+  },
+  cargando: { alignItems: "center", flex: 1, justifyContent: "center" },
+  textoCargando: { color: Colores.textoSuave, marginTop: 12 },
 });
