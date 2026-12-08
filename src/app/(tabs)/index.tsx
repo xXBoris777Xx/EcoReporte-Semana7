@@ -12,11 +12,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { ReporteItem } from "@/components/ReporteItem";
+import { FotoYUbicacion } from "@/components/FotoYUbicacion";
 import { Colores } from "@/constants/colores";
 import { useSession } from "@/context/SessionContext";
 import {
   borrarReporte,
   cambiarEstadoReporte,
+  contarReportesPendientes,
   CATEGORIAS,
   crearReporte,
   listarReportes,
@@ -24,6 +26,9 @@ import {
   type Reporte,
   validarReporte,
 } from "@/db/reportes";
+import { borrarFotoPermanente, guardarFotoPermanente } from "@/native/camara";
+import { notificarReporteGuardado } from "@/native/notificaciones";
+import type { UbicacionReporte } from "@/native/ubicacion";
 
 type FiltroCategoria = Categoria | "todas";
 
@@ -35,7 +40,10 @@ export default function ReportesScreen() {
   const [categoria, setCategoria] = useState<Categoria | null>(null);
   const [filtro, setFiltro] = useState<FiltroCategoria>("todas");
   const [barrio, setBarrio] = useState("");
+  const [fotoUri, setFotoUri] = useState<string | null>(null);
+  const [ubicacion, setUbicacion] = useState<UbicacionReporte | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [mensaje, setMensaje] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
 
   useFocusEffect(
@@ -105,22 +113,76 @@ export default function ReportesScreen() {
     }
 
     setError(null);
+    setMensaje(null);
+    let fotoPermanente: string | null = null;
+    const tituloGuardado = titulo.trim();
     try {
+      if (fotoUri) {
+        fotoPermanente = await guardarFotoPermanente(fotoUri);
+      }
       await crearReporte(
         db,
         user.id,
         {
-          titulo,
+          titulo: tituloGuardado,
           categoria,
           barrio,
+          foto_uri: fotoPermanente,
+          latitud: ubicacion?.latitud ?? null,
+          longitud: ubicacion?.longitud ?? null,
         },
       );
-      setTitulo("");
-      setCategoria(null);
+    } catch (causa) {
+      let mensajeError =
+        causa instanceof Error ? causa.message : "No se pudo guardar el reporte.";
+      if (fotoPermanente) {
+        try {
+          await borrarFotoPermanente(fotoPermanente);
+        } catch (errorLimpieza) {
+          const detalle =
+            errorLimpieza instanceof Error
+              ? errorLimpieza.message
+              : "No se pudo quitar el archivo local.";
+          mensajeError = `${mensajeError} ${detalle}`;
+        }
+      }
+      setError(mensajeError);
+      return;
+    }
+
+    setTitulo("");
+    setCategoria(null);
+    setFotoUri(null);
+    setUbicacion(null);
+    setBarrio(user.barrio);
+
+    try {
       await actualizarLista();
     } catch (causa) {
       setError(
-        causa instanceof Error ? causa.message : "No se pudo guardar el reporte.",
+        causa instanceof Error
+          ? `El reporte se guardó, pero no se pudo actualizar la lista: ${causa.message}`
+          : "El reporte se guardó, pero no se pudo actualizar la lista.",
+      );
+    }
+
+    try {
+      const pendientesActuales = await contarReportesPendientes(db, user.id);
+      const resultadoNotificacion = await notificarReporteGuardado(
+        tituloGuardado,
+        pendientesActuales,
+      );
+      setMensaje(
+        resultadoNotificacion.enviada
+          ? "Reporte guardado y notificación mostrada."
+          : resultadoNotificacion.mensaje ??
+              "Reporte guardado; no se pudo mostrar la notificación.",
+      );
+    } catch (causa) {
+      setMensaje(
+        causa instanceof Error
+          ? `Reporte guardado, pero no se pudo preparar la notificación: ${causa.message}`
+          : "Reporte guardado, pero no se pudo preparar la notificación.",
       );
     }
   };
@@ -153,8 +215,27 @@ export default function ReportesScreen() {
       if (!user) {
         throw new Error("Debes iniciar sesión para eliminar este reporte.");
       }
-      await borrarReporte(db, user.id, reporte.id);
-      await actualizarLista();
+      const fotoEliminada = await borrarReporte(db, user.id, reporte.id);
+      try {
+        await actualizarLista();
+      } catch (causa) {
+        setError(
+          causa instanceof Error
+            ? `El reporte se eliminó, pero no se pudo actualizar la lista: ${causa.message}`
+            : "El reporte se eliminó, pero no se pudo actualizar la lista.",
+        );
+      }
+      if (fotoEliminada) {
+        try {
+          await borrarFotoPermanente(fotoEliminada);
+        } catch (causa) {
+          setMensaje(
+            causa instanceof Error
+              ? `El reporte se eliminó, pero no se pudo borrar su foto: ${causa.message}`
+              : "El reporte se eliminó, pero no se pudo borrar su foto local.",
+          );
+        }
+      }
     } catch (causa) {
       setError(
         causa instanceof Error
@@ -226,6 +307,19 @@ export default function ReportesScreen() {
             Guarda tu barrio en la pestaña Perfil para agregarlo automáticamente.
           </Text>
         )}
+        <FotoYUbicacion
+          fotoUri={fotoUri}
+          ubicacion={ubicacion}
+          onFotoChange={setFotoUri}
+          onUbicacionChange={(nuevaUbicacion) => {
+            setUbicacion(nuevaUbicacion);
+            if (nuevaUbicacion?.barrio) {
+              setBarrio(nuevaUbicacion.barrio);
+            } else if (!nuevaUbicacion) {
+              setBarrio(user?.barrio ?? "");
+            }
+          }}
+        />
         <Pressable
           accessibilityRole="button"
           onPress={() => void guardarReporte()}
@@ -259,6 +353,7 @@ export default function ReportesScreen() {
           {error}
         </Text>
       )}
+      {mensaje && <Text style={styles.mensaje}>{mensaje}</Text>}
     </View>
   );
 
@@ -409,6 +504,15 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     color: Colores.error,
     fontSize: 14,
+    marginBottom: 12,
+    padding: 12,
+  },
+  mensaje: {
+    backgroundColor: "#E5F6EC",
+    borderRadius: 9,
+    color: Colores.exito,
+    fontSize: 13,
+    lineHeight: 18,
     marginBottom: 12,
     padding: 12,
   },

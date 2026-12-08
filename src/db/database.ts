@@ -5,7 +5,7 @@ import {
   parsearPerfilGuardado,
 } from "@/storage/perfil";
 
-const VERSION_BD = 3;
+const VERSION_BD = 4;
 
 export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
   await db.execAsync("PRAGMA foreign_keys = ON;");
@@ -107,7 +107,19 @@ export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_sesiones_usuario_id
           ON sesiones(usuario_id);
       `);
-      await db.execAsync(`PRAGMA user_version = ${VERSION_BD};`);
+      await db.execAsync("PRAGMA user_version = 3;");
+    });
+    versionActual = 3;
+  }
+
+  if (versionActual < 4) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE reportes ADD COLUMN foto_uri TEXT;
+        ALTER TABLE reportes ADD COLUMN latitud REAL;
+        ALTER TABLE reportes ADD COLUMN longitud REAL;
+        PRAGMA user_version = ${VERSION_BD};
+      `);
     });
   }
 }

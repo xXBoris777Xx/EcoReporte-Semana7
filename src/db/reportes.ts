@@ -17,6 +17,9 @@ export type Reporte = {
   barrio: string;
   perfil_id: number | null;
   usuario_id: number | null;
+  foto_uri: string | null;
+  latitud: number | null;
+  longitud: number | null;
   resuelto: number;
   creado_en: string;
 };
@@ -39,7 +42,9 @@ export async function listarReportes(
   usuarioId: number,
 ): Promise<Reporte[]> {
   return db.getAllAsync<Reporte>(
-    "SELECT id, titulo, categoria, barrio, perfil_id, usuario_id, resuelto, creado_en FROM reportes WHERE usuario_id = ? ORDER BY id DESC",
+    `SELECT id, titulo, categoria, barrio, perfil_id, usuario_id,
+            foto_uri, latitud, longitud, resuelto, creado_en
+     FROM reportes WHERE usuario_id = ? ORDER BY id DESC`,
     usuarioId,
   );
 }
@@ -47,18 +52,46 @@ export async function listarReportes(
 export async function crearReporte(
   db: SQLiteDatabase,
   usuarioId: number,
-  datos: Pick<Reporte, "titulo" | "categoria" | "barrio">,
+  datos: Pick<
+    Reporte,
+    "titulo" | "categoria" | "barrio" | "foto_uri" | "latitud" | "longitud"
+  >,
 ): Promise<void> {
+  if (
+    (datos.latitud !== null &&
+      (!Number.isFinite(datos.latitud) || Math.abs(datos.latitud) > 90)) ||
+    (datos.longitud !== null &&
+      (!Number.isFinite(datos.longitud) || Math.abs(datos.longitud) > 180)) ||
+    ((datos.latitud === null) !== (datos.longitud === null))
+  ) {
+    throw new Error("La ubicación del reporte no es válida.");
+  }
+
   await db.runAsync(
     `INSERT INTO reportes
-      (titulo, categoria, barrio, resuelto, creado_en, perfil_id, usuario_id)
-     VALUES (?, ?, ?, 0, ?, NULL, ?)`,
+      (titulo, categoria, barrio, resuelto, creado_en, perfil_id, usuario_id,
+       foto_uri, latitud, longitud)
+     VALUES (?, ?, ?, 0, ?, NULL, ?, ?, ?, ?)`,
     datos.titulo.trim(),
     datos.categoria,
     datos.barrio.trim(),
     new Date().toISOString(),
     usuarioId,
+    datos.foto_uri,
+    datos.latitud,
+    datos.longitud,
   );
+}
+
+export async function contarReportesPendientes(
+  db: SQLiteDatabase,
+  usuarioId: number,
+): Promise<number> {
+  const resultado = await db.getFirstAsync<{ total: number }>(
+    "SELECT COUNT(*) AS total FROM reportes WHERE usuario_id = ? AND resuelto = 0",
+    usuarioId,
+  );
+  return resultado?.total ?? 0;
 }
 
 export async function cambiarEstadoReporte(
@@ -82,7 +115,16 @@ export async function borrarReporte(
   db: SQLiteDatabase,
   usuarioId: number,
   id: number,
-): Promise<void> {
+): Promise<string | null> {
+  const reporte = await db.getFirstAsync<{ foto_uri: string | null }>(
+    "SELECT foto_uri FROM reportes WHERE id = ? AND usuario_id = ?",
+    id,
+    usuarioId,
+  );
+  if (!reporte) {
+    throw new Error("No se encontró el reporte que intentabas eliminar.");
+  }
+
   const resultado = await db.runAsync(
     "DELETE FROM reportes WHERE id = ? AND usuario_id = ?",
     id,
@@ -91,4 +133,5 @@ export async function borrarReporte(
   if (resultado.changes !== 1) {
     throw new Error("No se encontró el reporte que intentabas eliminar.");
   }
+  return reporte.foto_uri;
 }

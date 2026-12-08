@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -40,7 +42,9 @@ export default function ReporteDetalleScreen() {
 
         try {
           const resultado = await db.getFirstAsync<Reporte>(
-            "SELECT id, titulo, categoria, barrio, perfil_id, usuario_id, resuelto, creado_en FROM reportes WHERE id = ? AND usuario_id = ?",
+            `SELECT id, titulo, categoria, barrio, perfil_id, usuario_id,
+                    foto_uri, latitud, longitud, resuelto, creado_en
+             FROM reportes WHERE id = ? AND usuario_id = ?`,
             id,
             user.id,
           );
@@ -76,7 +80,7 @@ export default function ReporteDetalleScreen() {
 
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
-      <View style={styles.contenido}>
+      <ScrollView contentContainerStyle={styles.contenido}>
         <Pressable
           accessibilityRole="button"
           onPress={() => router.back()}
@@ -104,6 +108,14 @@ export default function ReporteDetalleScreen() {
               {categoria?.etiqueta ?? "Otro"}
             </Text>
             <Text style={styles.titulo}>{reporte.titulo}</Text>
+            {reporte.foto_uri && (
+              <Image
+                accessibilityLabel="Foto del problema ambiental"
+                resizeMode="cover"
+                source={{ uri: reporte.foto_uri }}
+                style={styles.foto}
+              />
+            )}
             <View
               style={[
                 styles.estado,
@@ -121,13 +133,19 @@ export default function ReporteDetalleScreen() {
             </View>
             <View style={styles.separador} />
             <Dato etiqueta="Barrio" valor={reporte.barrio || "Sin barrio"} />
+            {reporte.latitud !== null && reporte.longitud !== null && (
+              <Dato
+                etiqueta="Ubicación (latitud, longitud)"
+                valor={`${reporte.latitud.toFixed(5)}, ${reporte.longitud.toFixed(5)}`}
+              />
+            )}
             <Dato
               etiqueta="Fecha de creación"
               valor={new Date(reporte.creado_en).toLocaleString()}
             />
           </View>
         )}
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -143,7 +161,7 @@ function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
 
 const styles = StyleSheet.create({
   safeArea: { backgroundColor: Colores.fondo, flex: 1 },
-  contenido: { flex: 1, padding: 20 },
+  contenido: { flexGrow: 1, padding: 20 },
   botonVolver: { alignSelf: "flex-start", paddingVertical: 8 },
   textoVolver: { color: Colores.primario, fontSize: 15, fontWeight: "700" },
   cargando: { alignItems: "center", flex: 1, justifyContent: "center" },
@@ -158,6 +176,13 @@ const styles = StyleSheet.create({
   icono: { fontSize: 38 },
   etiqueta: { color: Colores.textoSuave, fontSize: 14, marginTop: 8 },
   titulo: { color: Colores.primario, fontSize: 24, fontWeight: "800", marginTop: 6 },
+  foto: {
+    backgroundColor: Colores.borde,
+    borderRadius: 13,
+    height: 210,
+    marginTop: 16,
+    width: "100%",
+  },
   estado: {
     alignSelf: "flex-start",
     backgroundColor: "#FFF4D6",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { Link, router } from "expo-router";
 import { CATEGORIAS, type Reporte } from "@/db/reportes";
 import { Colores } from "@/constants/colores";
@@ -36,7 +36,20 @@ export function ReporteItem({
           <Text style={styles.fecha}>
             {new Date(reporte.creado_en).toLocaleDateString()}
           </Text>
+          {reporte.latitud !== null && reporte.longitud !== null && (
+            <Text style={styles.coordenadas}>
+              📍 {reporte.latitud.toFixed(5)}, {reporte.longitud.toFixed(5)}
+            </Text>
+          )}
         </View>
+        {reporte.foto_uri && (
+          <Image
+            accessibilityLabel="Foto adjunta al reporte"
+            resizeMode="cover"
+            source={{ uri: reporte.foto_uri }}
+            style={styles.miniatura}
+          />
+        )}
       </View>
 
       <View style={styles.acciones}>
@@ -134,6 +147,13 @@ const styles = StyleSheet.create({
   resuelto: { color: Colores.textoSuave, textDecorationLine: "line-through" },
   detalle: { color: Colores.textoSuave, fontSize: 13, marginTop: 5 },
   fecha: { color: Colores.textoSuave, fontSize: 12, marginTop: 4 },
+  coordenadas: { color: Colores.primario, fontSize: 10, marginTop: 5 },
+  miniatura: {
+    backgroundColor: Colores.borde,
+    borderRadius: 9,
+    height: 66,
+    width: 76,
+  },
   acciones: { flexDirection: "row", gap: 10, marginTop: 14 },
   boton: {
     alignItems: "center",
