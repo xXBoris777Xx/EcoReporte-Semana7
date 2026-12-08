@@ -10,10 +10,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { Colores } from "@/constants/colores";
+import { useSession } from "@/context/SessionContext";
 import { CATEGORIAS, type Reporte } from "@/db/reportes";
 
 export default function ReporteDetalleScreen() {
   const db = useSQLiteContext();
+  const { user } = useSession();
   const { id: parametroId } = useLocalSearchParams<{ id: string }>();
   const id = Number(parametroId);
   const [reporte, setReporte] = useState<Reporte | null>(null);
@@ -25,6 +27,11 @@ export default function ReporteDetalleScreen() {
       let activa = true;
 
       const cargar = async () => {
+        if (!user) {
+          setError("Debes iniciar sesión para ver este reporte.");
+          setCargando(false);
+          return;
+        }
         if (!Number.isSafeInteger(id) || id < 1) {
           setError("El identificador del reporte no es válido.");
           setCargando(false);
@@ -33,8 +40,9 @@ export default function ReporteDetalleScreen() {
 
         try {
           const resultado = await db.getFirstAsync<Reporte>(
-            "SELECT id, titulo, categoria, barrio, perfil_id, resuelto, creado_en FROM reportes WHERE id = ?",
+            "SELECT id, titulo, categoria, barrio, perfil_id, usuario_id, resuelto, creado_en FROM reportes WHERE id = ? AND usuario_id = ?",
             id,
+            user.id,
           );
           if (activa) {
             setReporte(resultado);
@@ -59,7 +67,7 @@ export default function ReporteDetalleScreen() {
       return () => {
         activa = false;
       };
-    }, [db, id]),
+    }, [db, id, user]),
   );
 
   const categoria = reporte

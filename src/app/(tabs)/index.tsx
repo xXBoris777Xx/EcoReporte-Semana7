@@ -13,6 +13,7 @@ import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { ReporteItem } from "@/components/ReporteItem";
 import { Colores } from "@/constants/colores";
+import { useSession } from "@/context/SessionContext";
 import {
   borrarReporte,
   cambiarEstadoReporte,
@@ -23,12 +24,12 @@ import {
   type Reporte,
   validarReporte,
 } from "@/db/reportes";
-import { obtenerPerfil } from "@/storage/perfil";
 
 type FiltroCategoria = Categoria | "todas";
 
 export default function ReportesScreen() {
   const db = useSQLiteContext();
+  const { user } = useSession();
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [titulo, setTitulo] = useState("");
   const [categoria, setCategoria] = useState<Categoria | null>(null);
@@ -43,13 +44,15 @@ export default function ReportesScreen() {
 
       const cargar = async () => {
         try {
-          const [lista, perfil] = await Promise.all([
-            listarReportes(db),
-            obtenerPerfil(db),
-          ]);
+          if (!user) {
+            setError("Debes iniciar sesión para ver tus reportes.");
+            setCargando(false);
+            return;
+          }
+          const lista = await listarReportes(db, user.id);
           if (activa) {
             setReportes(lista);
-            setBarrio(perfil.barrio);
+            setBarrio(user.barrio);
             setError(null);
           }
         } catch (causa) {
@@ -71,7 +74,7 @@ export default function ReportesScreen() {
       return () => {
         activa = false;
       };
-    }, [db]),
+    }, [db, user]),
   );
 
   const reportesVisibles = useMemo(
@@ -84,7 +87,10 @@ export default function ReportesScreen() {
   const pendientes = reportes.filter((reporte) => reporte.resuelto === 0).length;
 
   const actualizarLista = async () => {
-    setReportes(await listarReportes(db));
+    if (!user) {
+      throw new Error("Debes iniciar sesión para ver tus reportes.");
+    }
+    setReportes(await listarReportes(db, user.id));
   };
 
   const guardarReporte = async () => {
@@ -93,14 +99,22 @@ export default function ReportesScreen() {
       setError(problema);
       return;
     }
+    if (!user || !categoria) {
+      setError("Inicia sesión y elige una categoría para continuar.");
+      return;
+    }
 
     setError(null);
     try {
-      await crearReporte(db, {
-        titulo,
-        categoria: categoria!,
-        barrio,
-      });
+      await crearReporte(
+        db,
+        user.id,
+        {
+          titulo,
+          categoria,
+          barrio,
+        },
+      );
       setTitulo("");
       setCategoria(null);
       await actualizarLista();
@@ -114,7 +128,15 @@ export default function ReportesScreen() {
   const alternarEstado = async (reporte: Reporte) => {
     setError(null);
     try {
-      await cambiarEstadoReporte(db, reporte.id, reporte.resuelto !== 1);
+      if (!user) {
+        throw new Error("Debes iniciar sesión para actualizar este reporte.");
+      }
+      await cambiarEstadoReporte(
+        db,
+        user.id,
+        reporte.id,
+        reporte.resuelto !== 1,
+      );
       await actualizarLista();
     } catch (causa) {
       setError(
@@ -128,7 +150,10 @@ export default function ReportesScreen() {
   const eliminar = async (reporte: Reporte) => {
     setError(null);
     try {
-      await borrarReporte(db, reporte.id);
+      if (!user) {
+        throw new Error("Debes iniciar sesión para eliminar este reporte.");
+      }
+      await borrarReporte(db, user.id, reporte.id);
       await actualizarLista();
     } catch (causa) {
       setError(
@@ -141,7 +166,7 @@ export default function ReportesScreen() {
 
   const encabezado = (
     <View>
-      <Text style={styles.tituloPantalla}>Reportes ambientales</Text>
+      <Text style={styles.tituloPantalla}>Tus reportes ambientales</Text>
       <Text style={styles.subtitulo}>
         Ayuda a mantener tu comunidad limpia y saludable.
       </Text>

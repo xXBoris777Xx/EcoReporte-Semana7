@@ -5,7 +5,7 @@ import {
   parsearPerfilGuardado,
 } from "@/storage/perfil";
 
-const VERSION_BD = 2;
+const VERSION_BD = 3;
 
 export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
   await db.execAsync("PRAGMA foreign_keys = ON;");
@@ -63,11 +63,51 @@ export async function migrarBaseDeDatos(db: SQLiteDatabase): Promise<void> {
         );
       }
 
-      await db.execAsync(`PRAGMA user_version = ${VERSION_BD};`);
+      await db.execAsync("PRAGMA user_version = 2;");
     });
 
     if (perfilAnterior !== null) {
       await AsyncStorage.removeItem(CLAVE_PERFIL_LEGADO);
     }
+    versionActual = 2;
+  }
+
+  if (versionActual < 3) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS usuarios (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          nombre TEXT NOT NULL,
+          correo TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          barrio TEXT NOT NULL DEFAULT '',
+          password_salt TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          creado_en TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sesiones (
+          token_hash TEXT PRIMARY KEY,
+          usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+          creado_en TEXT NOT NULL,
+          expira_en TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS intentos_login (
+          correo TEXT PRIMARY KEY COLLATE NOCASE,
+          intentos INTEGER NOT NULL DEFAULT 0,
+          bloqueado_hasta TEXT
+        );
+      `);
+      await db.execAsync(
+        "ALTER TABLE reportes ADD COLUMN usuario_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE",
+      );
+      await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS idx_reportes_usuario_id
+          ON reportes(usuario_id);
+        CREATE INDEX IF NOT EXISTS idx_sesiones_usuario_id
+          ON sesiones(usuario_id);
+      `);
+      await db.execAsync(`PRAGMA user_version = ${VERSION_BD};`);
+    });
   }
 }

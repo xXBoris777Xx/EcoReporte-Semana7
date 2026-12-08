@@ -1,42 +1,49 @@
-import { Tabs } from "expo-router/js-tabs";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Stack } from "expo-router";
 import { SQLiteProvider } from "expo-sqlite";
-import { Text } from "react-native";
+import { SessionProvider, useSession } from "@/context/SessionContext";
 import { Colores } from "@/constants/colores";
 import { migrarBaseDeDatos } from "@/db/database";
 
 export default function RootLayout() {
   return (
     <SQLiteProvider databaseName="ecoreporte.db" onInit={migrarBaseDeDatos}>
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-          tabBarActiveTintColor: Colores.primario,
-          tabBarInactiveTintColor: Colores.textoSuave,
-          tabBarStyle: {
-            backgroundColor: Colores.tarjeta,
-            borderTopColor: Colores.borde,
-            height: 64,
-            paddingBottom: 8,
-            paddingTop: 6,
-          },
-        }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: "Reportes",
-            tabBarIcon: ({ color }) => <Text style={{ color }}>📋</Text>,
-          }}
-        />
-        <Tabs.Screen
-          name="perfil"
-          options={{
-            title: "Perfil",
-            tabBarIcon: ({ color }) => <Text style={{ color }}>👤</Text>,
-          }}
-        />
-        <Tabs.Screen name="reporte/[id]" options={{ href: null }} />
-      </Tabs>
+      <SessionProvider>
+        <AppRouter />
+      </SessionProvider>
     </SQLiteProvider>
   );
 }
+
+function AppRouter() {
+  const { user, ready } = useSession();
+
+  if (!ready) {
+    return (
+      <View style={styles.cargando}>
+        <ActivityIndicator color={Colores.primario} size="large" />
+      </View>
+    );
+  }
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={!user}>
+        <Stack.Screen name="(auth)" />
+      </Stack.Protected>
+      <Stack.Protected guard={Boolean(user)}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="reporte/[id]" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+const styles = StyleSheet.create({
+  cargando: {
+    alignItems: "center",
+    backgroundColor: Colores.fondo,
+    flex: 1,
+    justifyContent: "center",
+  },
+});
