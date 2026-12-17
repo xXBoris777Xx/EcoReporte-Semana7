@@ -8,12 +8,16 @@ type Props = {
   reporte: Reporte;
   onCambiarEstado: (reporte: Reporte) => void;
   onEliminar: (reporte: Reporte) => void;
+  onPublicar: (reporte: Reporte) => void;
+  publicando: boolean;
 };
 
 export function ReporteItem({
   reporte,
   onCambiarEstado,
   onEliminar,
+  onPublicar,
+  publicando,
 }: Props) {
   const [confirmando, setConfirmando] = useState(false);
   const categoria = CATEGORIAS.find(
@@ -84,6 +88,25 @@ export function ReporteItem({
           <Text style={styles.textoBotonEliminar}>× Eliminar</Text>
         </Pressable>
       </View>
+      {reporte.remoto_id === null && (
+        <Pressable
+          accessibilityRole="button"
+          disabled={publicando}
+          onPress={() => onPublicar(reporte)}
+          style={({ pressed }) => [
+            styles.botonPublicar,
+            pressed && styles.presionado,
+            publicando && styles.deshabilitado,
+          ]}
+        >
+          <Text style={styles.textoBotonPublicar}>
+            {publicando ? "Publicando…" : "☁ Publicar en la comunidad"}
+          </Text>
+        </Pressable>
+      )}
+      {reporte.remoto_id !== null && (
+        <Text style={styles.publicado}>☁ Publicado en la comunidad</Text>
+      )}
       <Link
         asChild
         href={
@@ -165,6 +188,23 @@ const styles = StyleSheet.create({
   },
   botonEstado: { backgroundColor: "#E4FAFC" },
   botonEliminar: { backgroundColor: "#FFF0F0" },
+  botonPublicar: {
+    alignItems: "center",
+    backgroundColor: "#DDF5EE",
+    borderRadius: 9,
+    justifyContent: "center",
+    marginTop: 10,
+    minHeight: 38,
+  },
+  textoBotonPublicar: { color: Colores.primario, fontSize: 13, fontWeight: "700" },
+  publicado: {
+    color: Colores.exito,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 10,
+    textAlign: "center",
+  },
+  deshabilitado: { opacity: 0.55 },
   textoBotonEstado: { color: Colores.primario, fontSize: 13, fontWeight: "700" },
   textoBotonEliminar: { color: Colores.error, fontSize: 13, fontWeight: "700" },
   botonDetalle: {

@@ -20,6 +20,7 @@ export type Reporte = {
   foto_uri: string | null;
   latitud: number | null;
   longitud: number | null;
+  remoto_id: number | null;
   resuelto: number;
   creado_en: string;
 };
@@ -30,6 +31,9 @@ export function validarReporte(
 ): string | null {
   if (titulo.trim().length < 5) {
     return "El título debe tener al menos 5 caracteres.";
+  }
+  if (titulo.trim().length > 80) {
+    return "El título debe tener como máximo 80 caracteres.";
   }
   if (!categoria) {
     return "Elige una categoría para el reporte.";
@@ -43,7 +47,7 @@ export async function listarReportes(
 ): Promise<Reporte[]> {
   return db.getAllAsync<Reporte>(
     `SELECT id, titulo, categoria, barrio, perfil_id, usuario_id,
-            foto_uri, latitud, longitud, resuelto, creado_en
+            foto_uri, latitud, longitud, remoto_id, resuelto, creado_en
      FROM reportes WHERE usuario_id = ? ORDER BY id DESC`,
     usuarioId,
   );
@@ -56,7 +60,7 @@ export async function crearReporte(
     Reporte,
     "titulo" | "categoria" | "barrio" | "foto_uri" | "latitud" | "longitud"
   >,
-): Promise<void> {
+): Promise<number> {
   if (
     (datos.latitud !== null &&
       (!Number.isFinite(datos.latitud) || Math.abs(datos.latitud) > 90)) ||
@@ -67,7 +71,7 @@ export async function crearReporte(
     throw new Error("La ubicación del reporte no es válida.");
   }
 
-  await db.runAsync(
+  const resultado = await db.runAsync(
     `INSERT INTO reportes
       (titulo, categoria, barrio, resuelto, creado_en, perfil_id, usuario_id,
        foto_uri, latitud, longitud)
@@ -81,6 +85,42 @@ export async function crearReporte(
     datos.latitud,
     datos.longitud,
   );
+  return resultado.lastInsertRowId;
+}
+
+export async function listarReportesPendientesPublicacion(
+  db: SQLiteDatabase,
+  usuarioId: number,
+): Promise<Reporte[]> {
+  return db.getAllAsync<Reporte>(
+    `SELECT id, titulo, categoria, barrio, perfil_id, usuario_id,
+            foto_uri, latitud, longitud, remoto_id, resuelto, creado_en
+     FROM reportes
+            WHERE usuario_id = ? AND remoto_id IS NULL
+     ORDER BY id ASC`,
+    usuarioId,
+  );
+}
+
+export async function marcarReportePublicado(
+  db: SQLiteDatabase,
+  usuarioId: number,
+  id: number,
+  remotoId: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(remotoId) || remotoId < 1) {
+    throw new Error("El identificador remoto del reporte no es válido.");
+  }
+
+  const resultado = await db.runAsync(
+    "UPDATE reportes SET remoto_id = ? WHERE id = ? AND usuario_id = ? AND remoto_id IS NULL",
+    remotoId,
+    id,
+    usuarioId,
+  );
+  if (resultado.changes !== 1) {
+    throw new Error("No se pudo guardar el identificador del reporte publicado.");
+  }
 }
 
 export async function contarReportesPendientes(

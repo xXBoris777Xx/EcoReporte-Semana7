@@ -1,42 +1,25 @@
 import { Platform } from "react-native";
-import * as Notifications from "expo-notifications";
-import { AndroidImportance } from "expo-notifications";
+import { isRunningInExpoGo } from "expo";
 
 export type ResultadoNotificacion = {
   enviada: boolean;
   mensaje?: string;
 };
 
-if (Platform.OS !== "web") {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
-  });
-}
-
 export async function notificarReporteGuardado(
   tituloReporte: string,
   pendientes: number,
 ): Promise<ResultadoNotificacion> {
-  if (Platform.OS === "web") {
+  if (Platform.OS === "web" || isRunningInExpoGo()) {
     return {
       enviada: false,
-      mensaje: "Las notificaciones locales se prueban desde Expo Go en el teléfono.",
+      mensaje:
+        "Reporte guardado. Las notificaciones locales requieren una development build.",
     };
   }
 
   try {
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("reportes", {
-        name: "Reportes ambientales",
-        importance: AndroidImportance.DEFAULT,
-      });
-    }
-
+    const Notifications = await import("expo-notifications");
     const permisoActual = await Notifications.getPermissionsAsync();
     const permiso = permisoActual.granted
       ? permisoActual
@@ -60,19 +43,16 @@ export async function notificarReporteGuardado(
           pendientes === 1 ? "reporte pendiente" : "reportes pendientes"
         }.`,
         data: { screen: "reportes" },
-        ...(Platform.OS === "android" ? { channelId: "reportes" } : {}),
       },
       trigger: null,
     });
 
     return { enviada: true };
-  } catch (causa) {
+  } catch {
     return {
       enviada: false,
       mensaje:
-        causa instanceof Error
-          ? `El reporte se guardó, pero falló la notificación: ${causa.message}`
-          : "El reporte se guardó, pero no se pudo mostrar la notificación.",
+        "Reporte guardado. La notificación no está disponible en esta versión de Expo Go.",
     };
   }
 }

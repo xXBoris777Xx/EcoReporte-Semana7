@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import NetInfo from "@react-native-community/netinfo";
 import { ReporteItem } from "@/components/ReporteItem";
 import { FotoYUbicacion } from "@/components/FotoYUbicacion";
 import { Colores } from "@/constants/colores";
@@ -22,10 +23,14 @@ import {
   CATEGORIAS,
   crearReporte,
   listarReportes,
+  listarReportesPendientesPublicacion,
+  marcarReportePublicado,
   type Categoria,
   type Reporte,
   validarReporte,
 } from "@/db/reportes";
+import { publicarReporte } from "@/services/reportesNube";
+import { supabaseConfigurado } from "@/services/supabase";
 import { borrarFotoPermanente, guardarFotoPermanente } from "@/native/camara";
 import { notificarReporteGuardado } from "@/native/notificaciones";
 import type { UbicacionReporte } from "@/native/ubicacion";
@@ -45,6 +50,8 @@ export default function ReportesScreen() {
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [conectado, setConectado] = useState<boolean | null>(null);
+  const [publicandoId, setPublicandoId] = useState<number | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -94,11 +101,95 @@ export default function ReportesScreen() {
   );
   const pendientes = reportes.filter((reporte) => reporte.resuelto === 0).length;
 
-  const actualizarLista = async () => {
+  const actualizarLista = useCallback(async () => {
     if (!user) {
       throw new Error("Debes iniciar sesión para ver tus reportes.");
     }
     setReportes(await listarReportes(db, user.id));
+  }, [db, user]);
+
+  const publicarReporteLocal = useCallback(
+    async (reporte: Reporte) => {
+      if (!user) {
+        throw new Error("Debes iniciar sesión para publicar un reporte.");
+      }
+      if (!supabaseConfigurado()) {
+        throw new Error(
+          "Falta configurar Supabase. Revisa el archivo .env y reinicia Expo.",
+        );
+      }
+      if (reporte.remoto_id !== null) {
+        throw new Error(
+          "Este reporte ya está publicado en la comunidad.",
+        );
+      }
+
+      const remotoId = await publicarReporte({
+        titulo: reporte.titulo,
+        categoria: reporte.categoria,
+        barrio: reporte.barrio,
+        latitud: reporte.latitud,
+        longitud: reporte.longitud,
+      });
+      await marcarReportePublicado(db, user.id, reporte.id, remotoId);
+      await actualizarLista();
+    },
+    [actualizarLista, db, user],
+  );
+
+  const sincronizarPendientes = useCallback(async () => {
+    if (!user || !supabaseConfigurado()) {
+      return;
+    }
+
+    const pendientes = await listarReportesPendientesPublicacion(db, user.id);
+    if (pendientes.length === 0) {
+      return;
+    }
+
+    let publicados = 0;
+    for (const reporte of pendientes) {
+      try {
+        await publicarReporteLocal(reporte);
+        publicados += 1;
+      } catch {
+        break;
+      }
+    }
+
+    if (publicados > 0) {
+      setMensaje(
+        `${publicados} ${publicados === 1 ? "reporte se publicó" : "reportes se publicaron"} al recuperar la conexión.`,
+      );
+    }
+  }, [db, publicarReporteLocal, user]);
+
+  useEffect(() => {
+    return NetInfo.addEventListener((estado) => {
+      const hayConexion = estado.isConnected === true;
+      setConectado(hayConexion);
+      if (hayConexion) {
+        void sincronizarPendientes();
+      }
+    });
+  }, [sincronizarPendientes]);
+
+  const publicar = async (reporte: Reporte) => {
+    setError(null);
+    setMensaje(null);
+    setPublicandoId(reporte.id);
+    try {
+      await publicarReporteLocal(reporte);
+      setMensaje("Reporte publicado en la comunidad.");
+    } catch (causa) {
+      setMensaje(
+        causa instanceof Error
+          ? `El reporte sigue en tu celular: ${causa.message}`
+          : "El reporte sigue en tu celular; no se pudo publicar.",
+      );
+    } finally {
+      setPublicandoId(null);
+    }
   };
 
   const guardarReporte = async () => {
@@ -115,12 +206,13 @@ export default function ReportesScreen() {
     setError(null);
     setMensaje(null);
     let fotoPermanente: string | null = null;
+    let reporteCreadoId: number | null = null;
     const tituloGuardado = titulo.trim();
     try {
       if (fotoUri) {
         fotoPermanente = await guardarFotoPermanente(fotoUri);
       }
-      await crearReporte(
+      reporteCreadoId = await crearReporte(
         db,
         user.id,
         {
@@ -184,6 +276,28 @@ export default function ReportesScreen() {
           ? `Reporte guardado, pero no se pudo preparar la notificación: ${causa.message}`
           : "Reporte guardado, pero no se pudo preparar la notificación.",
       );
+    }
+
+    if (
+      conectado &&
+      reporteCreadoId !== null &&
+      supabaseConfigurado()
+    ) {
+      const reporteGuardado = await listarReportes(db, user.id).then((lista) =>
+        lista.find((reporte) => reporte.id === reporteCreadoId),
+      );
+      if (reporteGuardado) {
+        try {
+          await publicarReporteLocal(reporteGuardado);
+          setMensaje("Reporte guardado y publicado en la comunidad.");
+        } catch (causa) {
+          setMensaje(
+            causa instanceof Error
+              ? `Reporte guardado en tu celular: ${causa.message}`
+              : "Reporte guardado en tu celular; no se pudo publicar.",
+          );
+        }
+      }
     }
   };
 
@@ -270,7 +384,7 @@ export default function ReportesScreen() {
           placeholderTextColor={Colores.textoSuave}
           style={styles.input}
           value={titulo}
-          maxLength={120}
+          maxLength={80}
           returnKeyType="done"
         />
         <Text style={styles.etiqueta}>Categoría</Text>
@@ -382,6 +496,8 @@ export default function ReportesScreen() {
             <ReporteItem
               onCambiarEstado={alternarEstado}
               onEliminar={eliminar}
+              onPublicar={(reporte) => void publicar(reporte)}
+              publicando={publicandoId === item.id}
               reporte={item}
             />
           )}

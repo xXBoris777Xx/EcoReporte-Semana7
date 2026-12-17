@@ -43,7 +43,7 @@ export default function ReporteDetalleScreen() {
         try {
           const resultado = await db.getFirstAsync<Reporte>(
             `SELECT id, titulo, categoria, barrio, perfil_id, usuario_id,
-                    foto_uri, latitud, longitud, resuelto, creado_en
+                    foto_uri, latitud, longitud, remoto_id, resuelto, creado_en
              FROM reportes WHERE id = ? AND usuario_id = ?`,
             id,
             user.id,

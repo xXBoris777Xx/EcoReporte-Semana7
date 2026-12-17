@@ -1,4 +1,4 @@
-# EcoReporte — Semanas 7, 8 y 9
+# EcoReporte — Semanas 7, 8, 9 y 10
 
 EcoReporte permite registrar incidencias ambientales de una comunidad y
 consultarlas desde el mismo teléfono, incluso después de cerrar y volver a
@@ -7,7 +7,8 @@ de la base local SQLite. La app incluye filtro por categoría, detalle de
 reportes, autenticación local con rutas protegidas y evidencia fotográfica con
 ubicación y notificaciones locales. Este README reúne la evolución del
 proyecto: reportes y persistencia en la **Semana 7**, registro y acceso en la
-**Semana 8**, y cámara, GPS y notificaciones en la **Semana 9**.
+**Semana 8**, cámara, GPS y notificaciones en la **Semana 9**, y publicación
+en la nube con mapa comunitario en la **Semana 10**.
 
 ## Ejecutar y comprobar en Expo Go
 
@@ -31,6 +32,9 @@ Ruta de comprobación de las tres semanas:
 4. Repite el flujo de Semana 9 denegando los permisos: el reporte debe poder
    guardarse sin foto ni ubicación. Las capturas reales de estas pruebas aún
    deben tomarse en el teléfono y agregarse a `docs/evidencias/`.
+5. **Semana 10:** configura Supabase, publica un reporte con o sin ubicación y abre
+   la pestaña **Mapa**. Desactiva la red y confirma que el reporte sigue en
+   SQLite; al volver a conectarte, debe publicarse automáticamente.
 
 ## Semana 7: reportes y persistencia local
 
@@ -255,6 +259,119 @@ datos en el servidor.
 | `src/components/FotoYUbicacion.tsx` | Controles de cámara, galería, vista previa, ubicación y mensajes de permisos. |
 | `src/app/(tabs)/index.tsx`, `src/components/ReporteItem.tsx`, `src/app/reporte/[id].tsx` | Guardado, miniatura, coordenadas, notificación y presentación de foto/datos en detalle. |
 
+## Semana 10: Supabase y mapa comunitario
+
+### Objetivo y funcionamiento
+
+La Semana 10 conserva SQLite como almacenamiento local y agrega Supabase como
+servicio remoto de lectura y publicación. La aplicación puede seguir creando,
+consultando y eliminando reportes locales sin internet. Solo puede publicarse
+un reporte que tenga latitud y longitud; la foto no se envía a Supabase.
+
+- **Base remota:** `supabase/esquema.sql` crea `public.reportes_publicos`, con
+  validaciones de título, categoría, barrio y coordenadas.
+- **Seguridad:** Row Level Security permite a la clave pública leer e insertar
+  reportes, pero no actualizar ni eliminar. La política de inserción exige
+  `resuelto = false`.
+- **Configuración:** el cliente usa `EXPO_PUBLIC_SUPABASE_URL` y
+  `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Son variables públicas y deben
+  protegerse mediante RLS; nunca se coloca una clave `service_role` en la app.
+- **Publicación:** el botón **Publicar en la comunidad** inserta el reporte con
+  o sin coordenadas y guarda el identificador remoto en `reportes.remoto_id`.
+- **Modo offline:** si falla la red o Supabase tarda más de ocho segundos, el
+  reporte permanece en SQLite y aparece como pendiente de publicación. Cuando
+  vuelve la conexión, los pendientes se sincronizan automáticamente.
+- **Mapa:** la pestaña **Mapa** combina los reportes locales del usuario con
+  los reportes públicos. En navegador se muestra una lista enlazada a
+  OpenStreetMap; Android e iOS usan `react-native-maps`.
+- **Borrado:** eliminar un reporte publicado elimina su copia local, pero no
+  elimina el registro público porque la app no tiene permiso de borrado.
+
+### Configuración de Supabase
+
+1. Crea un proyecto gratuito en Supabase y espera a que termine de iniciarse.
+2. Si creaste la tabla con una versión anterior, ejecuta primero
+   [`supabase/migracion-sin-gps.sql`](./supabase/migracion-sin-gps.sql).
+3. Abre **SQL Editor**, pega el contenido de
+   [`supabase/esquema.sql`](./supabase/esquema.sql) y ejecuta `Run`.
+4. En **Project Settings -> API Keys**, copia la URL y la clave publicable.
+5. Copia [`.env.example`](./.env.example) como `.env` y reemplaza los valores:
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://tu-proyecto.supabase.co
+EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+6. Reinicia Expo después de crear o modificar `.env`.
+
+El archivo `.env` está excluido por Git. Si no existe configuración válida, la
+app conserva el funcionamiento local y muestra un aviso para configurar
+Supabase.
+
+### Migración local v5
+
+La versión 5 conserva las migraciones 1 a 4 y agrega `remoto_id` a
+`reportes`. Esta columna identifica la copia publicada y evita volver a
+publicar ese mismo registro. Los reportes anteriores quedan con `remoto_id =
+NULL`, así que siguen siendo locales hasta que se publiquen.
+
+### Evidencia en el código
+
+El servicio usa una promesa con límite de tiempo para no bloquear la interfaz:
+
+```ts
+const { data, error } = await conLimite(
+  obtenerSupabase()
+    .from("reportes_publicos")
+    .insert(reporte)
+    .select("id")
+    .single(),
+);
+```
+
+Si hay error o vence el límite, la aplicación informa el problema y conserva
+el reporte local. La lista de reportes públicos se consulta con la clave
+publicable y las políticas RLS del servidor.
+
+### Resultados esperados
+
+| Acción | Resultado |
+| --- | --- |
+| Abrir con reportes de Semana 9 | Permanecen en la lista mediante la migración v5. |
+| Publicar con ubicación | Aparece "Publicado en la comunidad" y se guarda `remoto_id`. |
+| Publicar sin ubicación | Se publica sin coordenadas; no aparece como pin en el mapa. |
+| Tocar **Publicar** sin internet | El reporte sigue local y muestra un aviso. |
+| Recuperar internet | Los reportes pendientes se publican automáticamente. |
+| Abrir el mapa con internet | Se muestran los pines propios y los públicos. |
+| Abrir el mapa sin internet | Se mantienen los pines locales y aparece un aviso. |
+| Eliminar un reporte publicado | Se elimina del teléfono, no de la nube. |
+| Ejecutar sin `.env` | Se muestra "Falta configurar Supabase"; SQLite continúa funcionando. |
+
+### Limitaciones
+
+Supabase no reemplaza la autenticación local de Semana 8: la tabla pública no
+guarda nombre, correo ni cuenta. Cualquier persona con la clave publicable
+puede insertar reportes, por lo que el proyecto no debe usarse como sistema
+oficial sin autenticación, moderación y políticas más estrictas. La
+geolocalización depende del dispositivo y el mapa requiere conexión para cargar
+los reportes comunitarios. Los reportes sin GPS siguen visibles en la lista,
+pero no tienen pin. Expo Go incluye `react-native-maps`, pero una aplicación
+de producción puede necesitar una API key de Google Maps en Android
+según el flujo de compilación.
+
+### Mapa de cambios de Semana 10
+
+| Archivo | Cambio |
+| --- | --- |
+| `.env.example`, `.gitignore` | Variables públicas de ejemplo y exclusión del `.env` real. |
+| `supabase/esquema.sql` | Tabla pública, validaciones, permisos y políticas RLS. |
+| `src/services/supabase.ts` | Creación segura del cliente con clave publicable. |
+| `src/services/reportesNube.ts` | Publicación y consulta con límite de ocho segundos. |
+| `src/db/database.ts`, `src/db/reportes.ts` | Migración v5, `remoto_id`, publicación y cola local. |
+| `src/components/ReporteItem.tsx`, `src/app/(tabs)/index.tsx` | Botón de publicación y sincronización automática. |
+| `src/app/(tabs)/mapa.tsx`, `src/components/MapaReportes*.tsx` | Mapa móvil y vista de enlaces para navegador. |
+| `src/app/(tabs)/_layout.tsx` | Nueva pestaña Mapa. |
+
 ### Utilidad para una aplicación real en Cuenca
 
 En una aplicación comunitaria de Cuenca, la persistencia local puede ser útil
@@ -306,6 +423,7 @@ trabajo exclusivamente propio sin declarar este apoyo.
 | Confirmó que la docente pidió usar SQLite. | Se explicó que reportes ya estaban en SQLite y que el perfil estaba en AsyncStorage. | Se migró el perfil a una tabla SQLite separada y se añadió una migración para conservar los perfiles guardados anteriormente. |
 | Compartió las instrucciones de autenticación y pidió un diseño vegetal, además de contemplar errores de correo y contraseña. | Se añadieron registro e inicio de sesión, manejo de correo duplicado, validación y confirmación de contraseña, bloqueo temporal, sesión local y filtros de propiedad para reportes. | Se revisa TypeScript, lint y exportación Android; la prueba final en un teléfono físico queda pendiente. |
 | Compartió las instrucciones de Semana 9 y pidió continuar el trabajo en el repositorio de Semana 7. | Se añadieron adjuntos de foto, ubicación GPS, notificación local y la migración incremental v4, además de la comparación de librerías y la documentación técnica. | TypeScript, lint, Expo Doctor y exportación Android pasan; la validación física en Expo Go sigue pendiente. |
+| Compartió la guía de Semana 10 y pidió integrar Supabase y mapa comunitario. | Se creó el esquema público con RLS, el cliente con variables públicas, publicación local/remota, cola offline y mapa con reportes propios/comunitarios. | TypeScript y lint pasan; falta crear el proyecto Supabase, ejecutar el SQL y probarlo con datos reales. |
 
 ## Estructura principal
 
@@ -318,6 +436,9 @@ trabajo exclusivamente propio sin declarar este apoyo.
 - `src/db/auth.ts`: reglas de registro, sesión y bloqueo temporal.
 - `src/components/FotoYUbicacion.tsx`: adjuntar foto y solicitar la ubicación.
 - `src/native/`: acceso a cámara/galería, archivos, GPS y notificaciones locales.
+- `src/services/`: cliente Supabase y operaciones sobre reportes públicos.
+- `src/app/(tabs)/mapa.tsx`: mapa de reportes locales y comunitarios.
+- `supabase/esquema.sql`: esquema público y políticas RLS.
 - `src/security/`: hash de contraseña, token y almacenamiento seguro.
 - `src/storage/perfil.ts`: validación y operaciones del perfil en SQLite.
 
@@ -375,6 +496,23 @@ https://developers.google.com/maps/documentation/geocoding/overview.
 [13] Invertase, “Notifee: React Native Notifications,” *Notifee Documentation*.
 [En línea]. Disponible en:
 https://notifee.app/react-native/docs/overview. [Consultado: 8-dic-2026].
+
+[14] Supabase, “JavaScript: Installing,” *Supabase Documentation*. [En línea].
+Disponible en: https://supabase.com/docs/reference/javascript/installing.
+[Consultado: 15-dic-2026].
+
+[15] Supabase, “Build an Expo user management app,” *Supabase Documentation*.
+[En línea]. Disponible en:
+https://supabase.com/docs/guides/getting-started/tutorials/with-expo-react-native.
+[Consultado: 15-dic-2026].
+
+[16] React Native Maps, “react-native-maps,” *GitHub*. [En línea]. Disponible
+en: https://github.com/react-native-maps/react-native-maps. [Consultado:
+15-dic-2026].
+
+[17] React Native Community, “NetInfo,” *GitHub*. [En línea]. Disponible en:
+https://github.com/react-native-netinfo/react-native-netinfo. [Consultado:
+15-dic-2026].
 
 ## Verificación técnica
 
